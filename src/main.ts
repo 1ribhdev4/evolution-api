@@ -7,14 +7,7 @@ import { PrismaRepository } from '@api/repository/repository.service';
 import { HttpStatus, router } from '@api/routes/index.router';
 import { buildLicenseRouter } from '@api/routes/license.router';
 import { eventManager, waMonitor } from '@api/server.module';
-import {
-  configService,
-  Cors,
-  HttpServer,
-  ProviderSession,
-  Sentry as SentryConfig,
-  Webhook,
-} from '@config/env.config';
+import { configService, Cors, HttpServer, ProviderSession, Sentry as SentryConfig, Webhook } from '@config/env.config';
 import { onUnexpectedError } from '@config/error.config';
 import { Logger } from '@config/logger.config';
 import { ROOT_DIR } from '@config/path.config';
@@ -47,8 +40,8 @@ async function bootstrap() {
   await prismaRepository.onModuleInit();
 
   // Licensing — must be initialized after Prisma is connected and BEFORE any
-  // business router is registered. The gate middleware sits in front of routes
-  // and returns 503 LICENSE_REQUIRED if the license is not active yet.
+  // business router is registered. The gate middleware returns 503 when no valid
+  // license is active and no temporary licensing-server outage grace period applies.
   setDB(prismaRepository);
   const licensingRC = await initializeRuntime({
     tier: 'evolution-api',

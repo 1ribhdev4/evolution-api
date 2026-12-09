@@ -9,18 +9,31 @@
 //   6. process.on('SIGTERM', () => shutdown(rc))
 
 import { Logger } from '@config/logger.config';
+import axios from 'axios';
 import { createHmac } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 
 import { activateIntegrity } from './integrity';
 import { RegisterExchangeResponse, RuntimeContextSnapshot } from './model';
-import { loadOrCreateInstanceID, loadRuntimeData, saveRuntimeData } from './store';
+import {
+  clearLicenseUnavailableSince,
+  loadLicenseUnavailableSince,
+  loadOrCreateInstanceID,
+  loadRuntimeData,
+  saveLicenseUnavailableSince,
+  saveRuntimeData,
+} from './store';
 import { postSigned, postUnsigned, readErrorMessage } from './transport';
 
 const logger = new Logger('Licensing');
 
 const HEARTBEAT_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes — same as Go.
+const LICENSE_OFFLINE_GRACE_MS = 24 * 60 * 60 * 1000;
+const LICENSE_RETRY_INITIAL_MS = 60 * 1000;
+const LICENSE_RETRY_MAX_MS = 15 * 60 * 1000;
 const DOCS_URL = 'https://docs.evolutionfoundation.com.br/licensing';
+
+type AutoRegistrationResult = 'activated' | 'manual' | 'not-configured' | 'unavailable';
 
 interface InitializeOptions {
   tier?: string;
@@ -40,6 +53,7 @@ export class RuntimeContext {
   public registerToken = '';
 
   private active = false;
+  private licenseUnavailableSince = 0;
   private ctxHash: Buffer = Buffer.alloc(32);
   private msgSent = 0;
   private msgRecv = 0;
@@ -57,15 +71,30 @@ export class RuntimeContext {
     this.active = active;
   }
 
+  setLicenseUnavailableSince(timestamp: number): void {
+    this.licenseUnavailableSince = timestamp;
+  }
+
+  clearLicenseUnavailableSince(): void {
+    this.licenseUnavailableSince = 0;
+  }
+
+  hasPendingLicenseRetry(): boolean {
+    return this.licenseUnavailableSince > 0;
+  }
+
+  isWithinLicenseOfflineGrace(now = Date.now()): boolean {
+    const elapsed = now - this.licenseUnavailableSince;
+    return this.hasPendingLicenseRetry() && elapsed >= 0 && elapsed < LICENSE_OFFLINE_GRACE_MS;
+  }
+
   contextHash(): Buffer {
     return this.ctxHash;
   }
 
   recomputeContextHash(): void {
     // The license API key is a high-entropy secret used as an HMAC key, not a user password.
-    this.ctxHash = createHmac('sha256', this.apiKey)
-      .update(this.instanceId)
-      .digest();
+    this.ctxHash = createHmac('sha256', this.apiKey).update(this.instanceId).digest();
   }
 
   trackMessageSent(): void {
@@ -115,7 +144,8 @@ export function trackMessageRecv(): void {
  *   1. Load or create instance ID (hardware-based, persistent)
  *   2. If license exists in DB → activate locally (works even if licensing server is down)
  *   3. If no license is stored, try silent auto-activation via email
- *   4. Otherwise → inactive; gate middleware will return 503 until activation
+ *   4. On a temporary licensing-server outage, allow a persisted 24-hour grace period
+ *      and retry registration in the background. Explicit rejection remains inactive.
  */
 export async function initializeRuntime(opts: InitializeOptions = {}): Promise<RuntimeContext> {
   const tier = opts.tier || 'evolution-api';
@@ -143,6 +173,9 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
   }
 
   // Step 2: Try loading existing license from DB.
+  const unavailableSince = await loadLicenseUnavailableSince();
+  if (unavailableSince) rc.setLicenseUnavailableSince(unavailableSince);
+
   const stored = await loadRuntimeData();
   if (stored && stored.apiKey) {
     rc.apiKey = stored.apiKey;
@@ -152,6 +185,10 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
     // the service must keep working.
     rc.recomputeContextHash();
     rc.setActive(true);
+    rc.clearLicenseUnavailableSince();
+    clearLicenseUnavailableSince().catch((err) => {
+      logger.warn(`Could not clear the licensing outage marker: ${readErrorMessage(err)}`);
+    });
     activateIntegrity(rc);
     logger.info('License activated successfully');
 
@@ -163,12 +200,44 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
     // No license in DB — try silent auto-activation via email.
     // EVOLUTION_OPERATOR_EMAIL in .env signals: "this email already registered
     // manually once before, please skip the browser flow".
-    const autoOk = await tryAutoRegisterFromEnv(rc);
-    if (autoOk) {
+    const autoResult = await tryAutoRegisterFromEnv(rc);
+    if (autoResult === 'activated') {
       logger.info('License activated automatically via EVOLUTION_OPERATOR_EMAIL');
     } else {
+      if (autoResult === 'unavailable') {
+        await beginLicenseOfflineGrace(rc);
+      } else if (autoResult === 'manual') {
+        await clearLicenseOfflineGrace(rc);
+      }
+
       printRegistrationBanner(rc);
       rc.setActive(false);
+
+      if (rc.hasPendingLicenseRetry()) {
+        if (rc.isWithinLicenseOfflineGrace()) {
+          if (autoResult === 'not-configured') {
+            logger.warn(
+              'A previous licensing-server outage grace period is still active, but background retries require EVOLUTION_OPERATOR_EMAIL.',
+            );
+          } else {
+            logger.warn(
+              'Licensing server is temporarily unavailable; API access is allowed for up to 24 hours while activation retries continue.',
+            );
+          }
+        } else {
+          logger.error(
+            'The 24-hour licensing outage grace period has expired; API access remains blocked while retries continue.',
+          );
+        }
+      } else if (autoResult === 'unavailable') {
+        logger.error(
+          'The licensing outage grace period could not be saved; API access remains blocked while activation retries continue.',
+        );
+      }
+
+      if (autoResult === 'unavailable' || (rc.hasPendingLicenseRetry() && autoResult !== 'not-configured')) {
+        scheduleAutoRegistrationRetry(rc);
+      }
     }
   }
 
@@ -181,12 +250,12 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
  * operator email from EVOLUTION_OPERATOR_EMAIL. The customer must have completed
  * at least one manual registration in the past.
  *
- * Returns true on success. Returns false on any failure — the caller is expected
- * to fall back to the manual flow. Non-fatal best-effort path.
+ * Distinguishes temporary server outages from registration failures. A temporary
+ * outage can use the bounded offline grace period; explicit failures cannot.
  */
-async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<boolean> {
+async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<AutoRegistrationResult> {
   const email = (process.env.EVOLUTION_OPERATOR_EMAIL ?? '').trim();
-  if (!email) return false;
+  if (!email) return 'not-configured';
 
   const payload = {
     email,
@@ -204,27 +273,35 @@ async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<boolean> {
       tier?: string;
     }>('/v1/register/auto', payload);
   } catch (err) {
-    // Axios throws on non-2xx. Distinguish 404 (expected first-time path) from real errors.
+    // 404/403/409 indicate that manual registration is needed or the request was rejected.
+    // Network errors, rate limits and 5xx responses are temporary outages.
     const msg = readErrorMessage(err);
-    const isAxiosError = typeof err === 'object' && err !== null && 'response' in err;
-    const status = isAxiosError ? (err as { response?: { status?: number } }).response?.status : undefined;
+    const status = axios.isAxiosError(err) ? err.response?.status : undefined;
 
     if (status === 404) {
       logger.info('Auto-activation skipped — email not registered yet (first time?). Falling back to manual flow.');
+      return 'manual';
     } else if (status === 403) {
       logger.warn(`Auto-activation rejected (403): ${msg}. Falling back to manual flow.`);
+      return 'manual';
     } else if (status === 409) {
       logger.warn(`Auto-activation rejected (409): ${msg}. Falling back to manual flow.`);
-    } else {
-      logger.warn(`Auto-activation skipped — ${msg}`);
+      return 'manual';
     }
-    return false;
+
+    if (axios.isAxiosError(err) && isTemporaryLicenseError(status)) {
+      logger.warn(`Auto-activation temporarily unavailable — ${msg}`);
+      return 'unavailable';
+    }
+
+    logger.warn(`Auto-activation failed without a temporary server error — ${msg}`);
+    return 'manual';
   }
 
   const data = resp.data;
   if (!data?.api_key) {
     logger.warn('Auto-activation response missing api_key');
-    return false;
+    return 'manual';
   }
 
   rc.apiKey = data.api_key;
@@ -242,8 +319,77 @@ async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<boolean> {
 
   rc.recomputeContextHash();
   rc.setActive(true);
+  rc.clearLicenseUnavailableSince();
+  await clearLicenseUnavailableSince().catch((err) => {
+    logger.warn(`Could not clear the licensing outage marker: ${readErrorMessage(err)}`);
+  });
   activateIntegrity(rc);
-  return true;
+  return 'activated';
+}
+
+function isTemporaryLicenseError(status?: number): boolean {
+  return (
+    status === undefined ||
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    (status !== undefined && status >= 500)
+  );
+}
+
+async function beginLicenseOfflineGrace(rc: RuntimeContext): Promise<void> {
+  if (rc.hasPendingLicenseRetry()) return;
+
+  const timestamp = Date.now();
+  try {
+    await saveLicenseUnavailableSince(timestamp);
+    rc.setLicenseUnavailableSince(timestamp);
+  } catch (err) {
+    // If the outage window cannot be persisted, keep the safer fail-closed behavior.
+    logger.error(`Could not persist the licensing outage marker; API access remains blocked: ${readErrorMessage(err)}`);
+  }
+}
+
+async function clearLicenseOfflineGrace(rc: RuntimeContext): Promise<void> {
+  rc.clearLicenseUnavailableSince();
+  try {
+    await clearLicenseUnavailableSince();
+  } catch (err) {
+    logger.warn(`Could not clear the licensing outage marker: ${readErrorMessage(err)}`);
+  }
+}
+
+function scheduleAutoRegistrationRetry(rc: RuntimeContext, attempt = 0): void {
+  const delay = Math.min(LICENSE_RETRY_INITIAL_MS * 2 ** attempt, LICENSE_RETRY_MAX_MS);
+  const retryTimer = setTimeout(async () => {
+    const result = await tryAutoRegisterFromEnv(rc);
+    if (result === 'activated') {
+      logger.info('License auto-activation succeeded during a background retry');
+      return;
+    }
+    if (result === 'manual') {
+      await clearLicenseOfflineGrace(rc);
+      logger.error(
+        'The licensing server rejected automatic activation; API access is blocked until manual activation.',
+      );
+      return;
+    }
+    if (result === 'not-configured') {
+      logger.warn('Background license retry stopped because EVOLUTION_OPERATOR_EMAIL is not configured.');
+      return;
+    }
+
+    if (result === 'unavailable') {
+      if (rc.isWithinLicenseOfflineGrace()) {
+        logger.warn('License activation retry failed; temporary API access remains available during the grace period.');
+      } else {
+        logger.error('License activation retry failed after the grace period; API access remains blocked.');
+      }
+    }
+
+    scheduleAutoRegistrationRetry(rc, attempt + 1);
+  }, delay);
+  retryTimer.unref();
 }
 
 function printRegistrationBanner(rc?: RuntimeContext): void {
@@ -251,7 +397,9 @@ function printRegistrationBanner(rc?: RuntimeContext): void {
   logger.warn('║              License Registration Required               ║');
   logger.warn('╚══════════════════════════════════════════════════════════╝');
   logger.warn('This Evolution API instance is not activated yet.');
-  logger.warn('API endpoints will return HTTP 503 until activation.');
+  logger.warn(
+    'API endpoints require license activation unless a temporary licensing-server outage grace period is active.',
+  );
   logger.warn('');
   logger.warn('To activate:');
   logger.warn('  1. Open the manager at /manager/login on this host');
@@ -273,9 +421,7 @@ export function validateContext(rc: RuntimeContext | null): [boolean, string] {
   if (!rc) return [false, ''];
   if (!rc.isActive()) return [false, rc.registerUrl];
   // Verify hash integrity.
-  const expected = createHmac('sha256', rc.apiKey)
-    .update(rc.instanceId)
-    .digest();
+  const expected = createHmac('sha256', rc.apiKey).update(rc.instanceId).digest();
   const actual = rc.contextHash();
   if (!expected.equals(actual)) return [false, ''];
   return [true, ''];
@@ -308,7 +454,7 @@ export function gateMiddleware(rc: RuntimeContext) {
     }
 
     const [valid] = validateContext(rc);
-    if (!valid) {
+    if (!valid && !rc.isWithinLicenseOfflineGrace()) {
       const scheme = (req.headers['x-forwarded-proto'] as string) || req.protocol;
       const host = req.headers.host;
       const managerUrl = `${scheme}://${host}/manager/login`;
@@ -369,6 +515,7 @@ export async function completeActivation(
 
   rc.recomputeContextHash();
   rc.setActive(true);
+  await clearLicenseOfflineGrace(rc);
   activateIntegrity(rc);
 
   logger.info(`License activated. Key: ${maskKey(apiKey)} (tier: ${tier})`);
@@ -388,6 +535,7 @@ async function activateInstance(rc: RuntimeContext): Promise<void> {
   if (resp.data?.status !== 'active') {
     throw new Error(`activation returned status: ${resp.data?.status}`);
   }
+  logger.info('Licensing server confirmed instance activation');
 }
 
 async function sendHeartbeat(rc: RuntimeContext, uptimeSeconds: number): Promise<void> {

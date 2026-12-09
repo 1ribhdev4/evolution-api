@@ -65,6 +65,22 @@ export async function removeRuntimeData(): Promise<void> {
   await deleteConfig(ConfigKey.CustomerID);
 }
 
+export async function loadLicenseUnavailableSince(): Promise<number | null> {
+  const value = await getConfig(ConfigKey.LicenseUnavailableSince);
+  if (!value) return null;
+
+  const timestamp = Number(value);
+  return Number.isSafeInteger(timestamp) && timestamp > 0 ? timestamp : null;
+}
+
+export async function saveLicenseUnavailableSince(timestamp: number): Promise<void> {
+  await setConfig(ConfigKey.LicenseUnavailableSince, String(timestamp));
+}
+
+export async function clearLicenseUnavailableSince(): Promise<void> {
+  await deleteConfig(ConfigKey.LicenseUnavailableSince);
+}
+
 export async function loadOrCreateInstanceID(): Promise<string> {
   const existing = await getConfig(ConfigKey.InstanceID);
   if (existing && existing.length === 36) return existing;

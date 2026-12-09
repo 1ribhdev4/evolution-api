@@ -6,6 +6,7 @@ export const ConfigKey = {
   APIKey: 'api_key',
   Tier: 'tier',
   CustomerID: 'customer_id',
+  LicenseUnavailableSince: 'license_unavailable_since',
 } as const;
 
 export type ConfigKey = (typeof ConfigKey)[keyof typeof ConfigKey];
