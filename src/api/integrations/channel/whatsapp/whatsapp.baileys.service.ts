@@ -5358,15 +5358,16 @@ export class BaileysStartupService extends ChannelStartupService {
         `INSERT INTO Chat (id, instanceId, remoteJid, labels, createdAt, updatedAt)
          VALUES (?, ?, ?, JSON_ARRAY(?), NOW(), NOW())
          ON DUPLICATE KEY UPDATE
-           labels = JSON_ARRAY_APPEND(
-             COALESCE(labels, JSON_ARRAY()),
-             '$',
-             ?
-           ),
+           labels = CASE
+             WHEN JSON_CONTAINS(COALESCE(labels, JSON_ARRAY()), JSON_QUOTE(?))
+               THEN COALESCE(labels, JSON_ARRAY())
+             ELSE JSON_ARRAY_APPEND(COALESCE(labels, JSON_ARRAY()), '$', ?)
+           END,
            updatedAt = NOW()`,
         id,
         instanceId,
         chatId,
+        labelId,
         labelId,
         labelId,
       );
@@ -5404,17 +5405,19 @@ export class BaileysStartupService extends ChannelStartupService {
         `INSERT INTO Chat (id, instanceId, remoteJid, labels, createdAt, updatedAt)
          VALUES (?, ?, ?, JSON_ARRAY(), NOW(), NOW())
          ON DUPLICATE KEY UPDATE
-           labels = COALESCE(
-             JSON_REMOVE(
-               labels,
-               JSON_UNQUOTE(JSON_SEARCH(labels, 'one', ?))
-             ),
-             JSON_ARRAY()
-           ),
+           labels = CASE
+             WHEN JSON_SEARCH(COALESCE(labels, JSON_ARRAY()), 'one', ?) IS NULL
+               THEN COALESCE(labels, JSON_ARRAY())
+             ELSE JSON_REMOVE(
+               COALESCE(labels, JSON_ARRAY()),
+               JSON_UNQUOTE(JSON_SEARCH(COALESCE(labels, JSON_ARRAY()), 'one', ?))
+             )
+           END,
            updatedAt = NOW()`,
         id,
         instanceId,
         chatId,
+        labelId,
         labelId,
       );
     } else {

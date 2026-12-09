@@ -22,6 +22,11 @@ export class WebhookController extends EventController implements EventControlle
     //   throw new BadRequestException('Invalid "url" property');
     // }
 
+    const monitoredInstance = this.monitor.waInstances[instanceName];
+    if (!monitoredInstance) {
+      return null;
+    }
+
     if (!data.webhook?.enabled) {
       data.webhook.events = [];
     } else {
@@ -32,7 +37,7 @@ export class WebhookController extends EventController implements EventControlle
 
     return this.prisma.webhook.upsert({
       where: {
-        instanceId: this.monitor.waInstances[instanceName].instanceId,
+        instanceId: monitoredInstance.instanceId,
       },
       update: {
         enabled: data.webhook?.enabled,
@@ -45,7 +50,7 @@ export class WebhookController extends EventController implements EventControlle
       create: {
         enabled: data.webhook?.enabled,
         events: data.webhook?.events,
-        instanceId: this.monitor.waInstances[instanceName].instanceId,
+        instanceId: monitoredInstance.instanceId,
         url: data.webhook?.url,
         headers: data.webhook?.headers,
         webhookBase64: data.webhook.base64,
@@ -125,14 +130,15 @@ export class WebhookController extends EventController implements EventControlle
         try {
           if (instance?.enabled && regex.test(instance.url)) {
             // Add custom headers for better webhook tracking and debugging
+            const instanceId = this.monitor.waInstances[instanceName]?.instanceId;
             const enhancedHeaders = {
-              ...webhookHeaders,
               'Content-Type': 'application/json',
-              'X-Instance-ID': this.monitor.waInstances[instanceName].instanceId,
+              ...(instanceId ? { 'X-Instance-ID': instanceId } : {}),
               'X-Instance-Name': instanceName,
               'X-Event-Type': event,
               'X-Timestamp': Date.now().toString(),
               'User-Agent': 'EvolutionAPI-Webhook/2.3.7',
+              ...webhookHeaders,
             };
 
             const httpService = axios.create({

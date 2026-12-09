@@ -896,9 +896,10 @@ export abstract class BaseChatbotController<BotType = any, BotData extends BaseC
         return;
       }
 
-      // If session is closed, nullify it so processBot creates a new conversation
+      // Keep deliberately closed sessions closed. Sessions that should be restarted
+      // are deleted by changeStatus when keepOpen is false.
       if (session && session.status === 'closed') {
-        session = null;
+        return;
       }
 
       // Merged settings
