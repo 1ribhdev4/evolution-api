@@ -498,8 +498,10 @@ export class BaileysStartupService extends ChannelStartupService {
 
       // FIX: Do not reconnect if it's the initial connection (waiting for QR code)
       // This prevents infinite loop that blocks QR code generation
-      const hasRegisteredAuth = this.instance.authState?.state?.creds?.registered === true;
-      const isInitialConnection = !hasRegisteredAuth && (this.instance.qrcode?.count ?? 0) === 0;
+      const hasKnownSession =
+        this.instance.authState?.state?.creds?.registered === true ||
+        Boolean(this.instance.wuid || this.instance.ownerJid);
+      const isInitialConnection = !hasKnownSession && (this.instance.qrcode?.count ?? 0) === 0;
 
       if (isInitialConnection) {
         this.logger.info('Initial connection closed, waiting for QR code generation...');
@@ -839,7 +841,7 @@ export class BaileysStartupService extends ChannelStartupService {
 
   public override async shouldReconnectAfterRestart(): Promise<boolean> {
     const authState = await this.defineAuthState();
-    return authState?.state?.creds?.registered === true;
+    return authState?.state?.creds?.registered === true || Boolean(this.instance.ownerJid);
   }
 
   public async reloadConnection(): Promise<WASocket> {
