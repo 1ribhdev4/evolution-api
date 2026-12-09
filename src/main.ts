@@ -54,7 +54,6 @@ async function bootstrap() {
   const licensingRC = await initializeRuntime({
     tier: 'evolution-api',
     version: process.env.npm_package_version || 'unknown',
-    globalApiKey: configService.get<Auth>('AUTHENTICATION').API_KEY.KEY,
   });
   const startedAt = new Date();
 

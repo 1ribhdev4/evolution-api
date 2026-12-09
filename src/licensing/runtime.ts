@@ -2,7 +2,7 @@
 //
 // Bootstrap order (called from src/main.ts):
 //   1. setDB(prisma)
-//   2. const rc = await initializeRuntime({ tier, version, globalApiKey })
+//   2. const rc = await initializeRuntime({ tier, version })
 //   3. app.use(gateMiddleware(rc))   ← before business routers
 //   4. registerLicenseRoutes(app, rc)
 //   5. startHeartbeat(rc, startedAt)
@@ -25,7 +25,6 @@ const DOCS_URL = 'https://docs.evolutionfoundation.com.br/licensing';
 interface InitializeOptions {
   tier?: string;
   version?: string;
-  globalApiKey?: string;
 }
 
 /**
@@ -45,11 +44,7 @@ export class RuntimeContext {
   private msgSent = 0;
   private msgRecv = 0;
 
-  constructor(
-    public readonly globalApiKey: string,
-    tier: string,
-    version: string,
-  ) {
+  constructor(tier: string, version: string) {
     this.tier = tier;
     this.version = version;
   }
@@ -118,15 +113,14 @@ export function trackMessageRecv(): void {
  * Step-by-step boot:
  *   1. Load or create instance ID (hardware-based, persistent)
  *   2. If license exists in DB → activate locally (works even if licensing server is down)
- *   3. If no license but globalApiKey is set → try to use it as api_key
+ *   3. If no license is stored, try silent auto-activation via email
  *   4. Otherwise → inactive; gate middleware will return 503 until activation
  */
 export async function initializeRuntime(opts: InitializeOptions = {}): Promise<RuntimeContext> {
   const tier = opts.tier || 'evolution-api';
   const version = opts.version || 'unknown';
-  const globalApiKey = opts.globalApiKey ?? '';
 
-  const rc = new RuntimeContext(globalApiKey, tier, version);
+  const rc = new RuntimeContext(tier, version);
 
   // Step 1: Instance ID (hardware-based, persistent across restarts).
   try {
@@ -164,26 +158,8 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
     activateInstance(rc).catch((err) => {
       logger.warn(`Remote activation notice failed (non-blocking): ${readErrorMessage(err)}`);
     });
-  } else if (rc.globalApiKey) {
-    // No license in DB but globalApiKey is set — try using it as api_key.
-    rc.apiKey = rc.globalApiKey;
-    try {
-      await activateInstance(rc);
-      // globalApiKey is a valid api_key — save to DB and activate.
-      await saveRuntimeData({ apiKey: rc.globalApiKey, tier, customerId: 0 });
-      rc.recomputeContextHash();
-      rc.setActive(true);
-      activateIntegrity(rc);
-      logger.info('Global API key accepted — license saved and activated');
-    } catch (err) {
-      // Not a valid api_key — fall through to registration flow.
-      rc.apiKey = '';
-      printRegistrationBanner();
-      rc.setActive(false);
-      logger.debug(`Global API key not accepted by licensing server: ${readErrorMessage(err)}`);
-    }
   } else {
-    // No license in DB and no globalApiKey — try silent auto-activation via email.
+    // No license in DB — try silent auto-activation via email.
     // EVOLUTION_OPERATOR_EMAIL in .env signals: "this email already registered
     // manually once before, please skip the browser flow".
     const autoOk = await tryAutoRegisterFromEnv(rc);
@@ -278,7 +254,7 @@ function printRegistrationBanner(rc?: RuntimeContext): void {
   logger.warn('');
   logger.warn('To activate:');
   logger.warn('  1. Open the manager at /manager/login on this host');
-  logger.warn('  2. Or set AUTHENTICATION_API_KEY in your .env with a valid licensing key');
+  logger.warn('  2. Follow the activation flow in the Manager; AUTHENTICATION_API_KEY is only for API access.');
   logger.warn(`  3. Docs: ${DOCS_URL}`);
   if (rc?.instanceId) {
     logger.warn('');
@@ -342,7 +318,7 @@ export function gateMiddleware(rc: RuntimeContext) {
         register_url: managerUrl,
         instance_id: rc.instanceId,
         docs_url: DOCS_URL,
-        message: `This Evolution API instance is not activated. Open ${managerUrl} to activate, or set AUTHENTICATION_API_KEY in your .env with a valid licensing key. Docs: ${DOCS_URL}`,
+        message: `This Evolution API instance is not activated. Open ${managerUrl} to activate it through the Manager. Docs: ${DOCS_URL}`,
       });
     }
 
