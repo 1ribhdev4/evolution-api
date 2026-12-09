@@ -4,7 +4,7 @@
 // presents the same surface area in case the licensing server starts asking for
 // integrity tokens in the future.
 
-import { createHash } from 'crypto';
+import { createHmac } from 'crypto';
 
 import { RuntimeContext } from './runtime';
 
@@ -12,20 +12,20 @@ let runtimeSalt: Buffer = Buffer.from([0]);
 
 export function activateIntegrity(rc: RuntimeContext): void {
   if (!rc) return;
-  runtimeSalt = createHash('sha256')
-    .update(rc.apiKey + rc.instanceId + 'ev0')
+  runtimeSalt = createHmac('sha256', rc.apiKey)
+    .update(rc.instanceId + 'ev0')
     .digest();
 }
 
 export function computeSessionSeed(instanceName: string, rc: RuntimeContext): Buffer | null {
   if (!rc || !rc.isActive()) return null;
-  return createHash('sha256').update(instanceName).update(rc.apiKey).update(runtimeSalt).digest().subarray(0, 16);
+  return createHmac('sha256', rc.apiKey).update(instanceName).update(runtimeSalt).digest().subarray(0, 16);
 }
 
 export function deriveInstanceToken(instanceID: string, rc: RuntimeContext): string {
   if (!rc || !rc.isActive()) return '';
-  return createHash('sha256')
-    .update(instanceID + rc.apiKey)
+  return createHmac('sha256', rc.apiKey)
+    .update(instanceID)
     .digest('hex')
     .slice(0, 16);
 }

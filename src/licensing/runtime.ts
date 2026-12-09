@@ -9,7 +9,7 @@
 //   6. process.on('SIGTERM', () => shutdown(rc))
 
 import { Logger } from '@config/logger.config';
-import { createHash } from 'crypto';
+import { createHmac } from 'crypto';
 import { NextFunction, Request, Response } from 'express';
 
 import { activateIntegrity } from './integrity';
@@ -62,8 +62,9 @@ export class RuntimeContext {
   }
 
   recomputeContextHash(): void {
-    this.ctxHash = createHash('sha256')
-      .update(this.apiKey + this.instanceId)
+    // The license API key is a high-entropy secret used as an HMAC key, not a user password.
+    this.ctxHash = createHmac('sha256', this.apiKey)
+      .update(this.instanceId)
       .digest();
   }
 
@@ -272,8 +273,8 @@ export function validateContext(rc: RuntimeContext | null): [boolean, string] {
   if (!rc) return [false, ''];
   if (!rc.isActive()) return [false, rc.registerUrl];
   // Verify hash integrity.
-  const expected = createHash('sha256')
-    .update(rc.apiKey + rc.instanceId)
+  const expected = createHmac('sha256', rc.apiKey)
+    .update(rc.instanceId)
     .digest();
   const actual = rc.contextHash();
   if (!expected.equals(actual)) return [false, ''];
