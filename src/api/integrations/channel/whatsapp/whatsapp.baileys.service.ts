@@ -493,13 +493,13 @@ export class BaileysStartupService extends ChannelStartupService {
       }
 
       const statusCode = (lastDisconnect?.error as Boom)?.output?.statusCode;
-      // 408 = request timeout — added per #2501 to avoid reconnect loops on
-      // transient network drops where the server returned a 408 in the close.
-      const codesToNotReconnect = [DisconnectReason.loggedOut, DisconnectReason.forbidden, 402, 406, 408];
+      // 408 is a transient timeout/network loss and should be retried.
+      const codesToNotReconnect = [DisconnectReason.loggedOut, DisconnectReason.forbidden, 402, 406];
 
       // FIX: Do not reconnect if it's the initial connection (waiting for QR code)
       // This prevents infinite loop that blocks QR code generation
-      const isInitialConnection = !this.instance.wuid && (this.instance.qrcode?.count ?? 0) === 0;
+      const hasRegisteredAuth = this.instance.authState?.state?.creds?.registered === true;
+      const isInitialConnection = !hasRegisteredAuth && (this.instance.qrcode?.count ?? 0) === 0;
 
       if (isInitialConnection) {
         this.logger.info('Initial connection closed, waiting for QR code generation...');
@@ -1742,10 +1742,10 @@ export class BaileysStartupService extends ChannelStartupService {
       for await (const { key, update } of args) {
         const keyAny = key as any;
         if (keyAny.remoteJid) {
-          keyAny.remoteJid = keyAny.remoteJid.replace(/:.*$/, '');
+          keyAny.remoteJid = keyAny.remoteJid.replace(/:\d+(?=@)/, '');
         }
         if (keyAny.participant) {
-          keyAny.participant = keyAny.participant.replace(/:.*$/, '');
+          keyAny.participant = keyAny.participant.replace(/:\d+(?=@)/, '');
         }
 
         const normalizedRemoteJid = keyAny.remoteJid;
@@ -5180,11 +5180,13 @@ export class BaileysStartupService extends ChannelStartupService {
 
   private prepareMessage(message: WAMessage): Message {
     const keyAny = message.key as any;
+    const contentType = getContentType(message.message);
+    const contentMessage = contentType ? (message.message as any)?.[contentType] : undefined;
     const messageRaw: any = {
       key: {
         ...message.key,
-        remoteJid: keyAny.remoteJid?.replace(/:.*$/, ''),
-        participant: keyAny.participant?.replace(/:.*$/, ''),
+        remoteJid: keyAny.remoteJid?.replace(/:\d+(?=@)/, ''),
+        participant: keyAny.participant?.replace(/:\d+(?=@)/, ''),
       },
       pushName:
         message.pushName ||
@@ -5192,14 +5194,16 @@ export class BaileysStartupService extends ChannelStartupService {
           ? 'Você'
           : message?.participant || (message.key?.participant ? message.key.participant.split('@')[0] : null)),
       message: this.deserializeMessageBuffers({ ...message.message }),
-      messageType: getContentType(message.message),
+      messageType: contentType || 'unknown',
       messageTimestamp: Long.isLong(message.messageTimestamp)
         ? message.messageTimestamp.toNumber()
         : (message.messageTimestamp as number),
       source: getDevice(keyAny.id),
       instanceId: this.instanceId,
       status: status[message.status],
-      contextInfo: this.deserializeMessageBuffers(message.message?.messageContextInfo),
+      contextInfo: contentType
+        ? this.deserializeMessageBuffers(contentMessage?.contextInfo)
+        : undefined,
     };
 
     if (!messageRaw.status && message.key.fromMe === false) {
