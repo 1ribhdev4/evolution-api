@@ -293,11 +293,20 @@ export class WAMonitoringService {
       ownerJid: instanceData.ownerJid,
     });
 
-    if (
+    let shouldConnect =
       instanceData.connectionStatus === 'open' ||
       instanceData.connectionStatus === 'connecting' ||
-      instanceData.integration === Integration.EVOLUTION
-    ) {
+      instanceData.integration === Integration.EVOLUTION;
+
+    if (!shouldConnect && instanceData.integration === Integration.WHATSAPP_BAILEYS) {
+      try {
+        shouldConnect = await instance.shouldReconnectAfterRestart();
+      } catch (error) {
+        this.logger.warn(`Could not inspect saved Baileys credentials for "${instanceData.instanceName}": ${error}`);
+      }
+    }
+
+    if (shouldConnect) {
       this.logger.info(
         `Auto-connecting instance "${instanceData.instanceName}" (status: ${instanceData.connectionStatus})`,
       );

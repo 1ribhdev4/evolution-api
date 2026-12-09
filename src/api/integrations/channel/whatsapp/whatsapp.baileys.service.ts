@@ -837,6 +837,11 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  public override async shouldReconnectAfterRestart(): Promise<boolean> {
+    const authState = await this.defineAuthState();
+    return authState?.state?.creds?.registered === true;
+  }
+
   public async reloadConnection(): Promise<WASocket> {
     try {
       return await this.createClient(this.phoneNumber);

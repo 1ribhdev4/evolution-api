@@ -74,6 +74,10 @@ export class ChannelStartupService {
     }
   }
 
+  public async shouldReconnectAfterRestart(): Promise<boolean> {
+    return false;
+  }
+
   public set instanceName(name: string) {
     this.logger.setInstance(name);
 
