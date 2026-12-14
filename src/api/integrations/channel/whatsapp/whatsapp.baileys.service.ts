@@ -5208,9 +5208,7 @@ export class BaileysStartupService extends ChannelStartupService {
       source: getDevice(keyAny.id),
       instanceId: this.instanceId,
       status: status[message.status],
-      contextInfo: contentType
-        ? this.deserializeMessageBuffers(contentMessage?.contextInfo)
-        : undefined,
+      contextInfo: contentType ? this.deserializeMessageBuffers(contentMessage?.contextInfo) : undefined,
     };
 
     if (!messageRaw.status && message.key.fromMe === false) {

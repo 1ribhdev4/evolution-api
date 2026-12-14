@@ -797,7 +797,7 @@ export abstract class BaseChatbotController<BotType = any, BotData extends BaseC
 
       if (this.checkIgnoreJids(settings?.ignoreJids, remoteJid)) return;
 
-      let session = await this.getSession(remoteJid, instance);
+      const session = await this.getSession(remoteJid, instance);
 
       const content = getConversationMessage(msg);
 

@@ -24,8 +24,5 @@ export function computeSessionSeed(instanceName: string, rc: RuntimeContext): Bu
 
 export function deriveInstanceToken(instanceID: string, rc: RuntimeContext): string {
   if (!rc || !rc.isActive()) return '';
-  return createHmac('sha256', rc.apiKey)
-    .update(instanceID)
-    .digest('hex')
-    .slice(0, 16);
+  return createHmac('sha256', rc.apiKey).update(instanceID).digest('hex').slice(0, 16);
 }
