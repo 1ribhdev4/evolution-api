@@ -143,8 +143,8 @@ export class WebhookController extends EventController implements EventControlle
         if (enabledLog) {
           const logData = {
             local: `${origin}.sendData-Webhook`,
-            url: baseURL,
-            ...webhookData,
+            event,
+            instance: instanceName,
           };
 
           this.logger.log(logData);
@@ -202,8 +202,8 @@ export class WebhookController extends EventController implements EventControlle
         if (enabledLog) {
           const logData = {
             local: `${origin}.sendData-Webhook-Global`,
-            url: globalURL,
-            ...webhookData,
+            event,
+            instance: instanceName,
           };
 
           this.logger.log(logData);

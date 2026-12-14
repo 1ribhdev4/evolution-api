@@ -183,7 +183,7 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
   const stored = await loadRuntimeData();
   if (stored && stored.apiKey) {
     rc.apiKey = stored.apiKey;
-    logger.info(`License found: ${maskKey(stored.apiKey)}`);
+    logger.info('Stored license found');
 
     // License exists → always activate locally. Even if the licensing server is unreachable,
     // the service must keep working.
@@ -521,7 +521,7 @@ export async function completeActivation(
   await clearLicenseOfflineGrace(rc);
   activateIntegrity(rc);
 
-  logger.info(`License activated. Key: ${maskKey(apiKey)} (tier: ${tier})`);
+  logger.info(`License activated (tier: ${tier})`);
 
   // Send first heartbeat immediately after activation.
   sendHeartbeat(rc, 0).catch((err) => {

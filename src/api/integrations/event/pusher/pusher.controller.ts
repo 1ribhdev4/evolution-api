@@ -166,8 +166,8 @@ export class PusherController extends EventController implements EventController
         if (enabledLog) {
           this.logger.log({
             local: `${origin}.sendData-Pusher`,
-            appId: instance.appId,
-            ...pusherData,
+            event,
+            instance: instanceName,
           });
         }
         try {
@@ -192,8 +192,8 @@ export class PusherController extends EventController implements EventController
         if (enabledLog) {
           this.logger.log({
             local: `${origin}.sendData-Pusher-Global`,
-            appId: this.pusherConfig.GLOBAL?.APP_ID,
-            ...pusherData,
+            event,
+            instance: instanceName,
           });
         }
         try {

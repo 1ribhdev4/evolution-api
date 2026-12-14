@@ -184,7 +184,8 @@ export class SqsController extends EventController implements EventControllerInt
           if (err) {
             this.logger.error({
               local: `${origin}.sendData-SQS`,
-              params: JSON.stringify(message),
+              event,
+              instance: instanceName,
               sqsUrl: sqsUrl,
               message: err?.message,
               hostName: err?.hostname,
@@ -197,7 +198,8 @@ export class SqsController extends EventController implements EventControllerInt
           } else if (configService.get<Log>('LOG').LEVEL.includes('WEBHOOKS')) {
             const logData = {
               local: `${origin}.sendData-SQS`,
-              ...message,
+              event,
+              instance: instanceName,
             };
 
             this.logger.log(logData);

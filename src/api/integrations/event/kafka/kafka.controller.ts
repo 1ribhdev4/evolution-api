@@ -324,7 +324,8 @@ export class KafkaController extends EventController implements EventControllerI
           if (logEnabled) {
             const logData = {
               local: `${origin}.sendData-Kafka`,
-              ...message,
+              event,
+              instance: instanceName,
             };
             this.logger.log(logData);
           }
@@ -370,7 +371,8 @@ export class KafkaController extends EventController implements EventControllerI
           if (logEnabled) {
             const logData = {
               local: `${origin}.sendData-Kafka-Global`,
-              ...message,
+              event,
+              instance: instanceName,
             };
             this.logger.log(logData);
           }

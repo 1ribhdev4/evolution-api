@@ -145,7 +145,7 @@ export class WebsocketController extends EventController implements EventControl
       this.socket.emit(event, message);
 
       if (logEnabled) {
-        this.logger.log({ local: `${origin}.sendData-WebsocketGlobal`, ...message });
+        this.logger.log({ local: `${origin}.sendData-WebsocketGlobal`, event, instance: instanceName });
       }
     }
 
@@ -160,7 +160,7 @@ export class WebsocketController extends EventController implements EventControl
         this.socket.of(`/${instanceName}`).emit(event, message);
 
         if (logEnabled) {
-          this.logger.log({ local: `${origin}.sendData-Websocket`, ...message });
+          this.logger.log({ local: `${origin}.sendData-Websocket`, event, instance: instanceName });
         }
       }
     } catch (err) {
