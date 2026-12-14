@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto';
 import { hostname, networkInterfaces } from 'os';
 
 import { ConfigKey, RuntimeData } from './model';
+import { decryptLicenseKey, encryptLicenseKey, isEncryptedLicenseKey } from './secret';
 
 let globalDB: PrismaRepository | null = null;
 
@@ -41,8 +42,14 @@ async function deleteConfig(key: string): Promise<void> {
 }
 
 export async function loadRuntimeData(): Promise<RuntimeData | null> {
-  const apiKey = await getConfig(ConfigKey.APIKey);
-  if (!apiKey) return null;
+  const storedKey = await getConfig(ConfigKey.APIKey);
+  if (!storedKey) return null;
+
+  const apiKey = isEncryptedLicenseKey(storedKey) ? decryptLicenseKey(storedKey) : storedKey;
+  if (!isEncryptedLicenseKey(storedKey)) {
+    // Migrate an existing license before the API starts serving requests.
+    await setConfig(ConfigKey.APIKey, encryptLicenseKey(apiKey));
+  }
 
   const tier = (await getConfig(ConfigKey.Tier)) ?? '';
   const customerIDStr = (await getConfig(ConfigKey.CustomerID)) ?? '';
@@ -52,7 +59,7 @@ export async function loadRuntimeData(): Promise<RuntimeData | null> {
 }
 
 export async function saveRuntimeData(rd: RuntimeData): Promise<void> {
-  await setConfig(ConfigKey.APIKey, rd.apiKey);
+  await setConfig(ConfigKey.APIKey, encryptLicenseKey(rd.apiKey));
   await setConfig(ConfigKey.Tier, rd.tier);
   if (rd.customerId > 0) {
     await setConfig(ConfigKey.CustomerID, String(rd.customerId));

@@ -15,6 +15,7 @@ import { NextFunction, Request, Response } from 'express';
 
 import { activateIntegrity } from './integrity';
 import { RegisterExchangeResponse, RuntimeContextSnapshot } from './model';
+import { assertLicenseEncryptionKeyAvailable } from './secret';
 import {
   clearLicenseUnavailableSince,
   loadLicenseUnavailableSince,
@@ -148,6 +149,9 @@ export function trackMessageRecv(): void {
  *      and retry registration in the background. Explicit rejection remains inactive.
  */
 export async function initializeRuntime(opts: InitializeOptions = {}): Promise<RuntimeContext> {
+  // A missing key must stop startup before a license is loaded or activated.
+  assertLicenseEncryptionKeyAvailable();
+
   const tier = opts.tier || 'evolution-api';
   const version = opts.version || 'unknown';
 
@@ -304,8 +308,6 @@ async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<AutoRegistrat
     return 'manual';
   }
 
-  rc.apiKey = data.api_key;
-
   try {
     await saveRuntimeData({
       apiKey: data.api_key,
@@ -313,10 +315,11 @@ async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<AutoRegistrat
       customerId: data.customer_id ?? 0,
     });
   } catch (err) {
-    logger.warn(`Auto-activation: could not persist license: ${readErrorMessage(err)}`);
-    // Don't fail — in-memory state is still usable; just won't survive restart.
+    logger.error(`Auto-activation: could not store the license securely: ${readErrorMessage(err)}`);
+    return 'manual';
   }
 
+  rc.apiKey = data.api_key;
   rc.recomputeContextHash();
   rc.setActive(true);
   rc.clearLicenseUnavailableSince();
@@ -501,16 +504,16 @@ export async function completeActivation(
   customerId: number,
 ): Promise<void> {
   const apiKey = await resolveApiKey(authCodeOrKey, rc.instanceId);
-  rc.apiKey = apiKey;
-  rc.registerUrl = '';
-  rc.registerToken = '';
-
   try {
     await saveRuntimeData({ apiKey, tier, customerId });
   } catch (err) {
-    logger.warn(`Could not save license: ${readErrorMessage(err)}`);
+    logger.error(`Could not store the license securely: ${readErrorMessage(err)}`);
+    throw new Error('License could not be stored securely');
   }
 
+  rc.apiKey = apiKey;
+  rc.registerUrl = '';
+  rc.registerToken = '';
   await activateInstance(rc);
 
   rc.recomputeContextHash();
