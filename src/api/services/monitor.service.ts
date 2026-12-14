@@ -1,9 +1,18 @@
 import { InstanceDto } from '@api/dto/instance.dto';
+import { WebhookController } from '@api/integrations/event/webhook/webhook.controller';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { channelController } from '@api/server.module';
 import { Events, Integration } from '@api/types/wa.types';
-import { CacheConf, Chatwoot, ConfigService, Database, DelInstance, ProviderSession } from '@config/env.config';
+import {
+  CacheConf,
+  Chatwoot,
+  ConfigService,
+  Database,
+  DelInstance,
+  HttpServer,
+  ProviderSession,
+} from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { INSTANCE_DIR, STORE_DIR } from '@config/path.config';
 import { NotFoundException } from '@exceptions';
@@ -402,10 +411,36 @@ export class WAMonitoringService {
     );
   }
 
+  private async sendLifecycleWebhook(instanceName: string, event: Events): Promise<void> {
+    try {
+      const instance = this.waInstances[instanceName];
+      if (instance) {
+        await instance.sendDataWebhook(event, null);
+        return;
+      }
+
+      // A removed in-memory instance cannot emit its own lifecycle webhook.
+      const now = new Date();
+      await new WebhookController(this.prismaRepository, this).emit({
+        instanceName,
+        origin: WAMonitoringService.name,
+        event,
+        data: null,
+        serverUrl: this.configService.get<HttpServer>('SERVER').URL,
+        dateTime: new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString(),
+        sender: '',
+        local: true,
+      });
+    } catch {
+      // A failed webhook must not prevent instance cleanup.
+      this.logger.error(`Could not deliver ${event} webhook for instance ${instanceName}`);
+    }
+  }
+
   private removeInstance() {
     this.eventEmitter.on('remove.instance', async (instanceName: string) => {
       try {
-        await this.waInstances[instanceName]?.sendDataWebhook(Events.REMOVE_INSTANCE, null);
+        await this.sendLifecycleWebhook(instanceName, Events.REMOVE_INSTANCE);
 
         this.clearDelInstanceTime(instanceName);
 
@@ -423,7 +458,7 @@ export class WAMonitoringService {
     });
     this.eventEmitter.on('logout.instance', async (instanceName: string) => {
       try {
-        await this.waInstances[instanceName]?.sendDataWebhook(Events.LOGOUT_INSTANCE, null);
+        await this.sendLifecycleWebhook(instanceName, Events.LOGOUT_INSTANCE);
 
         this.clearDelInstanceTime(instanceName);
 

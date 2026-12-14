@@ -17,13 +17,25 @@ export class WebhookController extends EventController implements EventControlle
     super(prismaRepository, waMonitor, true, 'webhook');
   }
 
+  private async resolveInstanceId(instanceName: string): Promise<string | null> {
+    const monitoredId = this.monitor.waInstances[instanceName]?.instanceId;
+    if (monitoredId) return monitoredId;
+
+    // Reconnection/removal events may arrive after the in-memory instance is gone.
+    const storedInstance = await this.prisma.instance.findUnique({
+      where: { name: instanceName },
+      select: { id: true },
+    });
+    return storedInstance?.id ?? null;
+  }
+
   override async set(instanceName: string, data: EventDto): Promise<wa.LocalWebHook> {
     // if (!/^(https?:\/\/)/.test(data.webhook.url)) {
     //   throw new BadRequestException('Invalid "url" property');
     // }
 
-    const monitoredInstance = this.monitor.waInstances[instanceName];
-    if (!monitoredInstance) {
+    const instanceId = await this.resolveInstanceId(instanceName);
+    if (!instanceId) {
       return null;
     }
 
@@ -37,7 +49,7 @@ export class WebhookController extends EventController implements EventControlle
 
     return this.prisma.webhook.upsert({
       where: {
-        instanceId: monitoredInstance.instanceId,
+        instanceId,
       },
       update: {
         enabled: data.webhook?.enabled,
@@ -50,13 +62,22 @@ export class WebhookController extends EventController implements EventControlle
       create: {
         enabled: data.webhook?.enabled,
         events: data.webhook?.events,
-        instanceId: monitoredInstance.instanceId,
+        instanceId,
         url: data.webhook?.url,
         headers: data.webhook?.headers,
         webhookBase64: data.webhook.base64,
         webhookByEvents: data.webhook.byEvents,
       },
     });
+  }
+
+  override async get(instanceName: string): Promise<wa.LocalWebHook | null> {
+    if (!this.status) return null;
+
+    const instanceId = await this.resolveInstanceId(instanceName);
+    if (!instanceId) return null;
+
+    return this.prisma.webhook.findUnique({ where: { instanceId } });
   }
 
   public async emit({
@@ -80,7 +101,9 @@ export class WebhookController extends EventController implements EventControlle
 
     const webhookConfig = configService.get<Webhook>('WEBHOOK');
     const webhookLocal = instance?.events;
-    const webhookHeaders = { ...((instance?.headers as Record<string, string>) || {}) };
+    const webhookHeaders = {
+      ...((instance?.headers as Record<string, string>) || {}),
+    };
 
     if (webhookHeaders && 'jwt_key' in webhookHeaders) {
       const jwtKey = webhookHeaders['jwt_key'];
@@ -130,7 +153,9 @@ export class WebhookController extends EventController implements EventControlle
         try {
           if (instance?.enabled && regex.test(instance.url)) {
             // Add custom headers for better webhook tracking and debugging
-            const instanceId = this.monitor.waInstances[instanceName]?.instanceId;
+            const instanceId =
+              this.monitor.waInstances[instanceName]?.instanceId ??
+              (instance as wa.LocalWebHook & { instanceId?: string })?.instanceId;
             const enhancedHeaders = {
               'Content-Type': 'application/json',
               ...(instanceId ? { 'X-Instance-ID': instanceId } : {}),
