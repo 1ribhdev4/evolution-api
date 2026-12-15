@@ -141,6 +141,7 @@ import { LabelAssociation } from 'baileys/lib/Types/LabelAssociation';
 import { spawn } from 'child_process';
 import { isArray, isBase64, isURL } from 'class-validator';
 import { createHash } from 'crypto';
+import { lookup } from 'dns/promises';
 import EventEmitter2 from 'eventemitter2';
 import ffmpeg from 'fluent-ffmpeg';
 import FormData from 'form-data';
@@ -2368,6 +2369,8 @@ export class BaileysStartupService extends ChannelStartupService {
 
       const previewData = (await getLinkPreview(url, {
         imagesPropertyType: 'og', // fetches only open-graph images
+        // Resolve before fetching so link-preview-js can reject private addresses and pin the connection.
+        resolveDNSHost: async (link: string) => (await lookup(new URL(link).hostname)).address,
         headers: {
           'user-agent': 'googlebot', // fetches with googlebot to prevent login pages
         },

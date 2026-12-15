@@ -99,7 +99,7 @@
     "jsonwebtoken": "^9.0.2",
     "kafkajs": "^2.2.4",
     "libphonenumber-js": "^1.12.25",
-    "link-preview-js": "^3.0.13",
+    "link-preview-js": "4.0.4",
     "long": "^5.2.3",
     "mediainfo.js": "^0.3.4",
     "mime": "^4.0.0",
