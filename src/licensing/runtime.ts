@@ -15,7 +15,6 @@ import { NextFunction, Request, Response } from 'express';
 
 import { activateIntegrity } from './integrity';
 import { RegisterExchangeResponse, RuntimeContextSnapshot } from './model';
-import { assertLicenseEncryptionKeyAvailable } from './secret';
 import {
   clearLicenseUnavailableSince,
   loadLicenseUnavailableSince,
@@ -149,9 +148,6 @@ export function trackMessageRecv(): void {
  *      and retry registration in the background. Explicit rejection remains inactive.
  */
 export async function initializeRuntime(opts: InitializeOptions = {}): Promise<RuntimeContext> {
-  // A missing key must stop startup before a license is loaded or activated.
-  assertLicenseEncryptionKeyAvailable();
-
   const tier = opts.tier || 'evolution-api';
   const version = opts.version || 'unknown';
 

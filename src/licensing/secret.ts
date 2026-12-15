@@ -19,10 +19,6 @@ function loadKey(): Buffer {
   return Buffer.from(hex, 'hex');
 }
 
-export function assertLicenseEncryptionKeyAvailable(): void {
-  loadKey();
-}
-
 export function isEncryptedLicenseKey(value: string): boolean {
   return value.startsWith(PREFIX);
 }

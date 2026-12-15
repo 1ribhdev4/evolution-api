@@ -1,0 +1,11 @@
+# Add this file after any base Compose file when a license key is configured.
+services:
+  api:
+    environment:
+      EVOLUTION_LICENSE_ENCRYPTION_KEY_FILE: /run/secrets/evolution_license_key
+    secrets:
+      - evolution_license_key
+
+secrets:
+  evolution_license_key:
+    file: ${EVOLUTION_LICENSE_ENCRYPTION_KEY_SOURCE:?Set the host path to the license encryption key file}
