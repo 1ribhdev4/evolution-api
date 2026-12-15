@@ -166,7 +166,7 @@ export class WAMonitoringService {
   }
 
   public async cleaningUp(instanceName: string) {
-    let instanceDbId: string;
+    let instanceDbId: string = this.waInstances[instanceName]?.instanceId;
     if (this.db.SAVE_DATA.INSTANCE) {
       const findInstance = await this.prismaRepository.instance.findFirst({
         where: { name: instanceName },
@@ -192,8 +192,8 @@ export class WAMonitoringService {
       }
     }
 
-    if (this.providerSession?.ENABLED) {
-      await this.providerFiles.removeSession(instanceName);
+    if (this.providerSession?.ENABLED && instanceDbId) {
+      await this.providerFiles.removeSession(instanceDbId);
     }
   }
 
