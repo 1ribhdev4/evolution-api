@@ -398,6 +398,7 @@ export type EventEmitter = {
 export type Production = boolean;
 
 export interface Env {
+  LICENSE_ACTIVATION_ENABLED: boolean;
   SERVER: HttpServer;
   CORS: Cors;
   SSL_CONF: SslConf;
@@ -462,6 +463,7 @@ export class ConfigService {
 
   private envProcess(): Env {
     return {
+      LICENSE_ACTIVATION_ENABLED: process.env.LICENSE_ACTIVATION_ENABLED === 'true',
       SERVER: {
         NAME: process.env?.SERVER_NAME || 'evolution',
         TYPE: (process.env.SERVER_TYPE as 'http' | 'https') || 'http',

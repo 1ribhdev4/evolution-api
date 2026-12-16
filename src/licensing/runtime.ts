@@ -1,6 +1,6 @@
 // Mirrors evolution-go/pkg/core/runtime.go — license lifecycle + Express gate middleware.
 //
-// Bootstrap order (called from src/main.ts):
+// Optional bootstrap order when LICENSE_ACTIVATION_ENABLED=true in src/main.ts:
 //   1. setDB(prisma)
 //   2. const rc = await initializeRuntime({ tier, version })
 //   3. app.use(gateMiddleware(rc))   ← before business routers

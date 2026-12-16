@@ -39,15 +39,15 @@ async function bootstrap() {
   const prismaRepository = new PrismaRepository(configService);
   await prismaRepository.onModuleInit();
 
-  // Licensing — must be initialized after Prisma is connected and BEFORE any
-  // business router is registered. The gate middleware returns 503 when no valid
-  // license is active and no temporary licensing-server outage grace period applies.
-  setDB(prismaRepository);
-  const licensingRC = await initializeRuntime({
-    tier: 'evolution-api',
-    version: process.env.npm_package_version || 'unknown',
-  });
-  const startedAt = new Date();
+  // Licensing is opt-in in this fork. Initialize it before business routes only when enabled.
+  let licensingRC: Awaited<ReturnType<typeof initializeRuntime>> | null = null;
+  if (configService.get<boolean>('LICENSE_ACTIVATION_ENABLED')) {
+    setDB(prismaRepository);
+    licensingRC = await initializeRuntime({
+      tier: 'evolution-api',
+      version: process.env.npm_package_version || 'unknown',
+    });
+  }
 
   app.use(
     cors({
@@ -75,9 +75,10 @@ async function bootstrap() {
 
   app.use('/store', express.static(join(ROOT_DIR, 'store')));
 
-  // Licensing — public routes (always work) and gate middleware (blocks rest).
-  app.use('/license', buildLicenseRouter(licensingRC));
-  app.use(gateMiddleware(licensingRC));
+  if (licensingRC) {
+    app.use('/license', buildLicenseRouter(licensingRC));
+    app.use(gateMiddleware(licensingRC));
+  }
 
   app.use('/', router);
 
@@ -166,19 +167,20 @@ async function bootstrap() {
 
   server.listen(httpServer.PORT, () => logger.log(httpServer.TYPE.toUpperCase() + ' - ON: ' + httpServer.PORT));
 
-  // Start licensing heartbeat (30 min) — fire-and-forget.
-  startHeartbeat(licensingRC, startedAt);
+  if (licensingRC) {
+    // Licensing heartbeat and deactivation run only when activation is enabled.
+    startHeartbeat(licensingRC, new Date());
 
-  // Notify the licensing server about graceful shutdown.
-  const onSignal = async () => {
-    try {
-      await shutdown(licensingRC);
-    } finally {
-      process.exit(0);
-    }
-  };
-  process.on('SIGTERM', onSignal);
-  process.on('SIGINT', onSignal);
+    const onSignal = async () => {
+      try {
+        await shutdown(licensingRC);
+      } finally {
+        process.exit(0);
+      }
+    };
+    process.on('SIGTERM', onSignal);
+    process.on('SIGINT', onSignal);
+  }
 
   initWA().catch((error) => {
     logger.error('Error loading instances: ' + error);
