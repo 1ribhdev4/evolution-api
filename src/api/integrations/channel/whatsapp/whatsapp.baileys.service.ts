@@ -519,7 +519,9 @@ export class BaileysStartupService extends ChannelStartupService {
       if (shouldReconnect) {
         // Add 3 second delay before reconnection to prevent rapid reconnection loops
         this.logger.info('Reconnecting in 3 seconds...');
+        const client = this.client;
         setTimeout(async () => {
+          if (client !== this.client || this.isDeleting || this.endSession) return;
           await this.connectToWhatsapp(this.phoneNumber);
         }, 3000);
       } else {
@@ -795,6 +797,9 @@ export class BaileysStartupService extends ChannelStartupService {
     this.endSession = false;
 
     this.client = makeWASocket(socketConfig);
+    // A new socket supersedes the one closed by an explicit logout.
+    // Baileys may need a 515 reconnect before the new pairing reaches 'open'.
+    this.isDeleting = false;
 
     if (this.localSettings.wavoipToken && this.localSettings.wavoipToken.length > 0) {
       useVoiceCallsBaileys(this.localSettings.wavoipToken, this.client, this.connectionStatus.state as any, true);
@@ -2095,9 +2100,11 @@ export class BaileysStartupService extends ChannelStartupService {
   };
 
   private eventHandler() {
-    this.client.ev.process(async (events) => {
+    const client = this.client;
+    client.ev.process(async (events) => {
       this.eventProcessingQueue = this.eventProcessingQueue.then(async () => {
         try {
+          if (client !== this.client) return;
           if (!this.endSession) {
             const database = this.configService.get<Database>('DATABASE');
             const settings = await this.findSettings();
