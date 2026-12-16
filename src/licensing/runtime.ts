@@ -33,7 +33,7 @@ const LICENSE_RETRY_INITIAL_MS = 60 * 1000;
 const LICENSE_RETRY_MAX_MS = 15 * 60 * 1000;
 const DOCS_URL = 'https://docs.evolutionfoundation.com.br/licensing';
 
-type AutoRegistrationResult = 'activated' | 'manual' | 'not-configured' | 'unavailable';
+type AutoRegistrationResult = 'activated' | 'already-active' | 'manual' | 'not-configured' | 'unavailable';
 
 interface InitializeOptions {
   tier?: string;
@@ -57,6 +57,7 @@ export class RuntimeContext {
   private ctxHash: Buffer = Buffer.alloc(32);
   private msgSent = 0;
   private msgRecv = 0;
+  private activationQueue: Promise<void> = Promise.resolve();
 
   constructor(tier: string, version: string) {
     this.tier = tier;
@@ -69,6 +70,16 @@ export class RuntimeContext {
 
   setActive(active: boolean): void {
     this.active = active;
+  }
+
+  runActivation<T>(operation: () => Promise<T>): Promise<T> {
+    // Keep automatic and manual license writes in order when both are in flight.
+    const result = this.activationQueue.then(operation);
+    this.activationQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
   }
 
   setLicenseUnavailableSince(timestamp: number): void {
@@ -254,6 +265,8 @@ export async function initializeRuntime(opts: InitializeOptions = {}): Promise<R
  * outage can use the bounded offline grace period; explicit failures cannot.
  */
 async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<AutoRegistrationResult> {
+  if (rc.isActive()) return 'already-active';
+
   const email = (process.env.EVOLUTION_OPERATOR_EMAIL ?? '').trim();
   if (!email) return 'not-configured';
 
@@ -273,6 +286,8 @@ async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<AutoRegistrat
       tier?: string;
     }>('/v1/register/auto', payload);
   } catch (err) {
+    if (rc.isActive()) return 'already-active';
+
     // 404/403/409 indicate that manual registration is needed or the request was rejected.
     // Network errors, rate limits and 5xx responses are temporary outages.
     const msg = readErrorMessage(err);
@@ -299,31 +314,36 @@ async function tryAutoRegisterFromEnv(rc: RuntimeContext): Promise<AutoRegistrat
   }
 
   const data = resp.data;
+  if (rc.isActive()) return 'already-active';
   if (!data?.api_key) {
     logger.warn('Auto-activation response missing api_key');
     return 'manual';
   }
 
-  try {
-    await saveRuntimeData({
-      apiKey: data.api_key,
-      tier: rc.tier,
-      customerId: data.customer_id ?? 0,
-    });
-  } catch (err) {
-    logger.error(`Auto-activation: could not store the license securely: ${readErrorMessage(err)}`);
-    return 'manual';
-  }
+  return rc.runActivation(async () => {
+    if (rc.isActive()) return 'already-active';
 
-  rc.apiKey = data.api_key;
-  rc.recomputeContextHash();
-  rc.setActive(true);
-  rc.clearLicenseUnavailableSince();
-  await clearLicenseUnavailableSince().catch((err) => {
-    logger.warn(`Could not clear the licensing outage marker: ${readErrorMessage(err)}`);
+    try {
+      await saveRuntimeData({
+        apiKey: data.api_key,
+        tier: rc.tier,
+        customerId: data.customer_id ?? 0,
+      });
+    } catch (err) {
+      logger.error(`Auto-activation: could not store the license securely: ${readErrorMessage(err)}`);
+      return 'manual';
+    }
+
+    rc.apiKey = data.api_key;
+    rc.recomputeContextHash();
+    rc.setActive(true);
+    rc.clearLicenseUnavailableSince();
+    await clearLicenseUnavailableSince().catch((err) => {
+      logger.warn(`Could not clear the licensing outage marker: ${readErrorMessage(err)}`);
+    });
+    activateIntegrity(rc);
+    return 'activated';
   });
-  activateIntegrity(rc);
-  return 'activated';
 }
 
 function isTemporaryLicenseError(status?: number): boolean {
@@ -361,13 +381,18 @@ async function clearLicenseOfflineGrace(rc: RuntimeContext): Promise<void> {
 function scheduleAutoRegistrationRetry(rc: RuntimeContext, attempt = 0): void {
   const delay = Math.min(LICENSE_RETRY_INITIAL_MS * 2 ** attempt, LICENSE_RETRY_MAX_MS);
   const retryTimer = setTimeout(async () => {
+    if (rc.isActive()) return;
+
     const result = await tryAutoRegisterFromEnv(rc);
+    if (result === 'already-active' || (rc.isActive() && result !== 'activated')) return;
+
     if (result === 'activated') {
       logger.info('License auto-activation succeeded during a background retry');
       return;
     }
     if (result === 'manual') {
       await clearLicenseOfflineGrace(rc);
+      if (rc.isActive()) return;
       logger.error(
         'The licensing server rejected automatic activation; API access is blocked until manual activation.',
       );
@@ -500,28 +525,30 @@ export async function completeActivation(
   customerId: number,
 ): Promise<void> {
   const apiKey = await resolveApiKey(authCodeOrKey, rc.instanceId);
-  try {
-    await saveRuntimeData({ apiKey, tier, customerId });
-  } catch (err) {
-    logger.error(`Could not store the license securely: ${readErrorMessage(err)}`);
-    throw new Error('License could not be stored securely');
-  }
+  await rc.runActivation(async () => {
+    try {
+      await saveRuntimeData({ apiKey, tier, customerId });
+    } catch (err) {
+      logger.error(`Could not store the license securely: ${readErrorMessage(err)}`);
+      throw new Error('License could not be stored securely');
+    }
 
-  rc.apiKey = apiKey;
-  rc.registerUrl = '';
-  rc.registerToken = '';
-  await activateInstance(rc);
+    rc.apiKey = apiKey;
+    rc.registerUrl = '';
+    rc.registerToken = '';
+    await activateInstance(rc);
 
-  rc.recomputeContextHash();
-  rc.setActive(true);
-  await clearLicenseOfflineGrace(rc);
-  activateIntegrity(rc);
+    rc.recomputeContextHash();
+    rc.setActive(true);
+    await clearLicenseOfflineGrace(rc);
+    activateIntegrity(rc);
 
-  logger.info(`License activated (tier: ${tier})`);
+    logger.info(`License activated (tier: ${tier})`);
 
-  // Send first heartbeat immediately after activation.
-  sendHeartbeat(rc, 0).catch((err) => {
-    logger.warn(`First heartbeat failed: ${readErrorMessage(err)}`);
+    // Send first heartbeat immediately after activation.
+    sendHeartbeat(rc, 0).catch((err) => {
+      logger.warn(`First heartbeat failed: ${readErrorMessage(err)}`);
+    });
   });
 }
 
