@@ -797,7 +797,7 @@ export abstract class BaseChatbotController<BotType = any, BotData extends BaseC
 
       if (this.checkIgnoreJids(settings?.ignoreJids, remoteJid)) return;
 
-      const session = await this.getSession(remoteJid, instance);
+      let session = await this.getSession(remoteJid, instance);
 
       const content = getConversationMessage(msg);
 
@@ -896,10 +896,10 @@ export abstract class BaseChatbotController<BotType = any, BotData extends BaseC
         return;
       }
 
-      // Keep deliberately closed sessions closed. Sessions that should be restarted
-      // are deleted by changeStatus when keepOpen is false.
+      // Keep deliberately closed sessions closed; restart completed flows when keepOpen is disabled.
       if (session && session.status === 'closed') {
-        return;
+        if (keepOpen) return;
+        session = null;
       }
 
       // Merged settings
