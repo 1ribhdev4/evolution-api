@@ -124,6 +124,32 @@ docker run -p 8080:8080 --env-file .env evoapicloud/evolution-api:latest
 
 ---
 
+## License Activation (Optional)
+
+License activation is disabled by default in this fork. With
+`LICENSE_ACTIVATION_ENABLED=false`, the API starts without a licensing key
+file or `EVOLUTION_OPERATOR_EMAIL`. Business routes do not require a license,
+the `/license` routes are absent, and the API does not contact the licensing
+server. Manager login continues using the configured API key.
+
+To opt in, set `LICENSE_ACTIVATION_ENABLED=true` in `.env` and provide a
+persistent encryption key file as described in
+[License key encryption at rest](docs/license-at-rest.md). Docker Compose users
+can add `docker-compose.license.yaml` to mount that file. Restart the API after
+changing the flag.
+
+When activation is enabled, unactivated business endpoints return
+`HTTP 503 LICENSE_REQUIRED`. Activate through the Manager at
+`https://<your-host>/manager/login`. The license is stored encrypted in the
+`RuntimeConfig` table and reused across restarts. The enabled module also
+sends heartbeats and a best-effort deactivation notice on graceful shutdown.
+
+Turning activation off does not delete a stored license; re-enabling it
+requires the same encryption key file. Full activation guide:
+<https://docs.evolutionfoundation.com.br/licensing>
+
+---
+
 ## Architecture
 
 Evolution API is built with a multi-provider, event-driven architecture:

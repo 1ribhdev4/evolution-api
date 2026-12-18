@@ -5,19 +5,14 @@ import '@utils/instrumentSentry';
 import { ProviderFiles } from '@api/provider/sessions';
 import { PrismaRepository } from '@api/repository/repository.service';
 import { HttpStatus, router } from '@api/routes/index.router';
+import { buildLicenseRouter } from '@api/routes/license.router';
 import { eventManager, waMonitor } from '@api/server.module';
-import {
-  Auth,
-  configService,
-  Cors,
-  HttpServer,
-  ProviderSession,
-  Sentry as SentryConfig,
-  Webhook,
-} from '@config/env.config';
+import { configService, Cors, HttpServer, ProviderSession, Sentry as SentryConfig, Webhook } from '@config/env.config';
 import { onUnexpectedError } from '@config/error.config';
 import { Logger } from '@config/logger.config';
 import { ROOT_DIR } from '@config/path.config';
+import { gateMiddleware, initializeRuntime, shutdown, startHeartbeat } from '@licensing/runtime';
+import { setDB } from '@licensing/store';
 import * as Sentry from '@sentry/node';
 import { ServerUP } from '@utils/server-up';
 import axios from 'axios';
@@ -43,6 +38,16 @@ async function bootstrap() {
 
   const prismaRepository = new PrismaRepository(configService);
   await prismaRepository.onModuleInit();
+
+  // Licensing is opt-in in this fork. Initialize it before business routes only when enabled.
+  let licensingRC: Awaited<ReturnType<typeof initializeRuntime>> | null = null;
+  if (configService.get<boolean>('LICENSE_ACTIVATION_ENABLED')) {
+    setDB(prismaRepository);
+    licensingRC = await initializeRuntime({
+      tier: 'evolution-api',
+      version: process.env.npm_package_version || 'unknown',
+    });
+  }
 
   app.use(
     cors({
@@ -70,6 +75,11 @@ async function bootstrap() {
 
   app.use('/store', express.static(join(ROOT_DIR, 'store')));
 
+  if (licensingRC) {
+    app.use('/license', buildLicenseRouter(licensingRC));
+    app.use(gateMiddleware(licensingRC));
+  }
+
   app.use('/', router);
 
   app.use(
@@ -81,7 +91,6 @@ async function bootstrap() {
           const tzoffset = new Date().getTimezoneOffset() * 60000; //offset in milliseconds
           const localISOTime = new Date(Date.now() - tzoffset).toISOString();
           const now = localISOTime;
-          const globalApiKey = configService.get<Auth>('AUTHENTICATION').API_KEY.KEY;
           const serverUrl = configService.get<HttpServer>('SERVER').URL;
 
           const errorData = {
@@ -95,7 +104,6 @@ async function bootstrap() {
               },
             },
             date_time: now,
-            api_key: globalApiKey,
             server_url: serverUrl,
           };
 
@@ -158,6 +166,21 @@ async function bootstrap() {
   }
 
   server.listen(httpServer.PORT, () => logger.log(httpServer.TYPE.toUpperCase() + ' - ON: ' + httpServer.PORT));
+
+  if (licensingRC) {
+    // Licensing heartbeat and deactivation run only when activation is enabled.
+    startHeartbeat(licensingRC, new Date());
+
+    const onSignal = async () => {
+      try {
+        await shutdown(licensingRC);
+      } finally {
+        process.exit(0);
+      }
+    };
+    process.on('SIGTERM', onSignal);
+    process.on('SIGINT', onSignal);
+  }
 
   initWA().catch((error) => {
     logger.error('Error loading instances: ' + error);

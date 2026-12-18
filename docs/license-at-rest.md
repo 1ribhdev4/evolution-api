@@ -1,0 +1,17 @@
+# License key encryption at rest
+
+License activation is optional in this fork and disabled by default with `LICENSE_ACTIVATION_ENABLED=false`. In the disabled mode, the API does not load or store a license, register `/license` routes or the license gate, require an encryption key file or `EVOLUTION_OPERATOR_EMAIL`, or send licensing requests. Existing `RuntimeConfig` license rows remain untouched. Manager login continues without a license status route.
+
+The `RuntimeConfig` row with `key = api_key` is encrypted with AES-256-GCM before it is stored. The encryption key is a separate, persistent 32-byte value, written as 64 hexadecimal characters in a file readable by the API container. It is never supplied through a Docker build argument or an environment variable. Only the **file path** may be set with `EVOLUTION_LICENSE_ENCRYPTION_KEY_FILE`; the default is `/run/secrets/evolution_license_key`.
+
+## When enabling license activation
+
+1. Set `LICENSE_ACTIVATION_ENABLED=true` and back up the database with restricted access. Back up the encryption key separately from the database. Never commit the key file, put its contents in `.env`, or paste it into a PR or logs.
+2. Generate a random key once using a secret manager or write `openssl rand -hex 32` to a file (for example, `openssl rand -hex 32 > /absolute/path/to/evolution_license_key`), then restrict access with `chmod 600 /absolute/path/to/evolution_license_key`. Store the file outside the repository. All replicas of one installation must use the same key. Protect and retain the key for as long as encrypted database backups may need to be restored.
+3. For Docker Compose, set `EVOLUTION_LICENSE_ENCRYPTION_KEY_SOURCE` to the key file's absolute path on the host, then add `-f docker-compose.license.yaml` after the base Compose file (for example, `docker compose -f docker-compose.yaml -f docker-compose.license.yaml up -d`). The overlay mounts the key read-only at `/run/secrets/evolution_license_key`. For `npm run dev:server`, set `EVOLUTION_LICENSE_ENCRYPTION_KEY_FILE` to the key file's absolute path on the host. An enabled installation without a saved license can start without a key and show the registration flow, but activation requires the key file.
+4. Restart the API. When an existing plaintext license is read, the application rewrites that row in encrypted form before serving requests. New activations are encrypted when saved. A missing or wrong key stops startup if a license is already stored, or prevents activation if no license is stored; the API never substitutes an empty key.
+5. Verify `/license/status`, authenticated API access, and a restart. Inspect only whether the stored value begins with `enc:v1:`; do not print the value itself.
+
+This migration changes the stored format. An older API image cannot read the encrypted row. To roll back, restore the pre-migration database backup together with the older image, or perform a new manual license activation in a clean database. Keep the encryption key outside the image and document how operators recover it. Historical database backups and PostgreSQL WAL or MySQL binlogs may still contain the old plaintext value; apply your backup retention policy and rotate the license credential if historical exposure is a concern.
+
+Key rotation is not automatic. Rotate by decrypting with the current key and re-encrypting with a new key in a controlled migration, after securing backups and coordinating all replicas. Do not replace the key file in place while the API is running.

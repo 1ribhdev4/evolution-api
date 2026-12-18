@@ -87,7 +87,8 @@ export class NatsController extends EventController implements EventControllerIn
           if (logEnabled) {
             const logData = {
               local: `${origin}.sendData-NATS`,
-              ...message,
+              event,
+              instance: instanceName,
             };
             this.logger.log(logData);
           }
@@ -107,7 +108,8 @@ export class NatsController extends EventController implements EventControllerIn
         if (logEnabled) {
           const logData = {
             local: `${origin}.sendData-NATS-Global`,
-            ...message,
+            event,
+            instance: instanceName,
           };
           this.logger.log(logData);
         }

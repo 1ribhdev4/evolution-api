@@ -276,7 +276,8 @@ export class RabbitmqController extends EventController implements EventControll
             if (logEnabled) {
               const logData = {
                 local: `${origin}.sendData-RabbitMQ`,
-                ...message,
+                event,
+                instance: instanceName,
               };
 
               this.logger.log(logData);
@@ -329,7 +330,8 @@ export class RabbitmqController extends EventController implements EventControll
           if (logEnabled) {
             const logData = {
               local: `${origin}.sendData-RabbitMQ-Global`,
-              ...message,
+              event,
+              instance: instanceName,
             };
 
             this.logger.log(logData);

@@ -126,7 +126,9 @@ export class SqsController extends EventController implements EventControllerInt
             ? 'singlequeue'
             : `${event.replace('.', '_').toLowerCase()}`;
         const queueName = `${prefixName}_${eventFormatted}.fifo`;
-        const sqsUrl = `https://sqs.${sqsConfig.REGION}.amazonaws.com/${sqsConfig.ACCOUNT_ID}/${queueName}`;
+        const rawBaseUrl = sqsConfig.BASE_URL || `https://sqs.${sqsConfig.REGION}.amazonaws.com`;
+        const baseUrl = rawBaseUrl.replace(/\/+$/, '');
+        const sqsUrl = `${baseUrl}/${sqsConfig.ACCOUNT_ID}/${queueName}`;
 
         const message = {
           ...(extra ?? {}),
@@ -182,7 +184,8 @@ export class SqsController extends EventController implements EventControllerInt
           if (err) {
             this.logger.error({
               local: `${origin}.sendData-SQS`,
-              params: JSON.stringify(message),
+              event,
+              instance: instanceName,
               sqsUrl: sqsUrl,
               message: err?.message,
               hostName: err?.hostname,
@@ -195,7 +198,8 @@ export class SqsController extends EventController implements EventControllerInt
           } else if (configService.get<Log>('LOG').LEVEL.includes('WEBHOOKS')) {
             const logData = {
               local: `${origin}.sendData-SQS`,
-              ...message,
+              event,
+              instance: instanceName,
             };
 
             this.logger.log(logData);
